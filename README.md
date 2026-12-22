@@ -1,7 +1,7 @@
 # 大肥鱼卸载
 
 一款 Android 上的 Root 应用管理工具，**主要功能是保留数据卸载**。卸载应用时保留它的数据，适合用来测试软件；之后重装同签名、同包名的应用，还能接着用原来的数据。
-
+不用root也可以保留数据卸载，但是不想写那个shizuku的adb权限的，所以就将就用吧。
 <p align="center">
   <img src="docs/screenshots/01-home-themes.png" width="31%" alt="主界面：用户空间、应用商店入口与主题配色">
   <img src="docs/screenshots/02-app-actions.png" width="31%" alt="应用操作面板：保留数据卸载、不保留数据卸载、冻结应用等">
