@@ -1,0 +1,19 @@
+# build output
+build/
+*.apk
+*.apk.idsig
+*.idsig
+
+# local signing key (never publish)
+*.keystore
+*.jks
+*.p12
+
+# local Android build tools (download separately)
+tools/
+
+# IDE
+.idea/
+.vscode/
+.gradle/
+local.properties

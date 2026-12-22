@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ThemeRailAnimation">
+        <item name="android:windowEnterAnimation">@anim/theme_rail_in</item>
+        <item name="android:windowExitAnimation">@anim/theme_rail_out</item>
+    </style>
+</resources>
