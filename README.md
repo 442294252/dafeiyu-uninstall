@@ -1,7 +1,9 @@
 # 大肥鱼卸载
 
-一款 Android 上的 Root 应用管理工具，**主要功能是保留数据卸载**。卸载应用时保留它的数据，适合用来测试软件；之后重装同签名、同包名的应用，还能接着用原来的数据。
-不用root也可以保留数据卸载，但是不想写那个shizuku的adb权限的，所以就将就用吧。没有备份数据的功能，已经有很成熟的软件了酷安很多，所以就没加。
+一款 Android 上的应用管理工具，有 **Root 版**和 **ADB 版（Shizuku 授权）**。**主要功能是保留数据卸载**：卸载应用时保留它的数据，适合用来测试软件；之后重装同签名、同包名的应用，还能接着用原来的数据。
+
+不用 Root 也可以保留数据卸载，ADB 版通过 Shizuku 授权取得 ADB 权限。软件没有备份数据的功能，已经有很成熟的软件了，酷安很多，所以就没加。
+
 <p align="center">
   <img src="docs/screenshots/01-home-themes.png" width="31%" alt="主界面：用户空间、应用商店入口与主题配色">
   <img src="docs/screenshots/02-app-actions.png" width="31%" alt="应用操作面板：保留数据卸载、不保留数据卸载、冻结应用等">
@@ -19,9 +21,17 @@
 - 还支持普通卸载（连同数据一起删除）、双开空间（用户 999）、搜索和只看已卸载但保留数据的条目。
 - 提供 13 套主题；点开应用还能快捷进入系统应用管理、MT 管理器和该应用的商店页面。每次操作都会显示实际命令、退出码和原始输出。
 
+## ADB 版（Shizuku）
+
+ADB 版是单独的安装包（`com.deiyu.ahri.adb`），可以和 Root 版同时安装。它不需要 Root，列表读取和所有管理操作都通过 **Shizuku** 的 ADB shell 权限执行。
+
+先在手机上安装并启动 Shizuku（用无线调试或电脑 ADB 启动），保持 Shizuku 在后台运行，再打开本应用。应用会请求 Shizuku 授权，在弹窗里点「允许」即可使用。未安装 Shizuku 或未授权时，管理功能不可用。
+
 ## 兼容性
 
-**目前只在 HyperOS 上测试通过，其他品牌暂未测试，不保证可以正常使用。** 需要 Android 7.0+（minSdk 24）和 Root 权限（Magisk、KernelSU、APatch 等）。
+**1.5 Root 版只在 HyperOS 上测试通过，其他品牌暂未测试。** 新增的 **1.6 ADB 版**已经编译完成，但还没在真机上实测，其他品牌也未测试，不保证可以正常使用。
+
+支持 Android 7.0+（minSdk 24）。Root 版需要 Root 权限（Magisk、KernelSU、APatch 等）；ADB 版需要 Shizuku。即使有 Root 或 Shizuku，个别受保护的系统应用仍可能被系统拒绝卸载或冻结。
 
 使用前请先备份重要数据。保留数据卸载底层执行 `pm uninstall -k --user <用户> '<包名>'`，`-k` 只能保证保留数据目录，缓存和 ART profile 仍可能被系统清理。
 
@@ -40,14 +50,22 @@
 
 ## 下载与安装
 
-安装包放在 [Releases](https://github.com/442294252/dafeiyu-uninstall/releases) 里。当前版本是 **1.5**（versionCode 17）。后续升级需要沿用同一把签名私钥，否则无法覆盖安装旧版本。
+安装包放在 [Releases](https://github.com/442294252/dafeiyu-uninstall/releases) 里：Root 版是 **1.5**（versionCode 17），ADB 版是 **1.6-adb**（versionCode 18）。两个版本签名不同，是各自独立的安装包；后续升级需要沿用各自的签名私钥，否则无法覆盖安装旧版本。
 
 ## 从源码构建
 
-需要 JDK 21、`aapt`、`zipalign`、`apksigner`，以及 `tools/android.jar` 和 `tools/r8.jar`（不随仓库提供）。签名凭据从环境变量读取：
+需要 JDK 21、`aapt`、`zipalign`、`apksigner`，以及 `tools/android.jar`、`tools/r8.jar` 和 `tools/shizuku/` 下的 Shizuku 13.1.5 依赖（不随仓库提供）。Root 版签名凭据从环境变量读取：
 
 ```bash
 KEYSTORE_PASS='你的库口令' bash build.sh
 ```
 
-可选变量：`KEYSTORE`（默认 `keepuninstall.keystore`）、`KEY_ALIAS`（默认 `deiyu`）、`KEY_PASS`（默认与库口令相同）。签名私钥、`build/`、`tools/` 和 APK 均已被 `.gitignore` 排除，不会提交到仓库。
+可选变量：`KEYSTORE`（默认 `keepuninstall.keystore`）、`KEY_ALIAS`（默认 `deiyu`）、`KEY_PASS`（默认与库口令相同）。ADB 版在 Windows 上可以用 PowerShell 构建：
+
+```powershell
+$env:KEYSTORE_PASS = '你的库口令'
+$env:KEY_PASS = $env:KEYSTORE_PASS
+powershell -ExecutionPolicy Bypass -File .\build-adb.ps1 -Keystore .\tools\keepuninstall-adb.keystore -OutDir .\dist
+```
+
+签名私钥、`build/`、`dist/`、`tools/` 和 APK 均已被 `.gitignore` 排除，不会提交到仓库。

@@ -1,5 +1,6 @@
 # build output
 build/
+dist/
 *.apk
 *.apk.idsig
 *.idsig

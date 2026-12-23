@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -41,8 +42,11 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -55,6 +59,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import moe.shizuku.server.IRemoteProcess;
+import moe.shizuku.server.IShizukuService;
+import rikka.shizuku.Shizuku;
+import rikka.shizuku.ShizukuBinderWrapper;
 
 public class MainActivity extends Activity {
 
@@ -77,6 +86,10 @@ public class MainActivity extends Activity {
     private static final String MT_CANARY = "bin.mt.plus.canary";
     private static final String PREFS_NAME = "dafeiyu_prefs";
     private static final String PREF_THEME = "theme";
+    private static final int ACCESS_NONE = 0;
+    private static final int ACCESS_ROOT = 1;
+    private static final int ACCESS_SHIZUKU = 2;
+    private static final int SHIZUKU_PERMISSION_REQUEST = 0x5348;
     private static final String THEME_MONET = "monet";
     private static final String THEME_OCEAN = "ocean";
     private static final String THEME_SUNSET = "sunset";
@@ -112,7 +125,11 @@ public class MainActivity extends Activity {
     private final List<AppItem> allApps = new ArrayList<>();
     private final List<AppItem> shownApps = new ArrayList<>();
 
+    // 有权限执行 pm 命令：Root 版走 su，ADB 版走 Shizuku。
     private boolean rootOk = false;
+    private int accessMode = ACCESS_NONE;
+    private volatile boolean shizukuServiceAlive = false;
+    private volatile boolean shizukuPermissionPending = false;
     private boolean user999Exists = false;
     private boolean loading = true;
     private int currentUser = 0;
@@ -135,6 +152,75 @@ public class MainActivity extends Activity {
     private LinearLayout themeRailRoot;
     private final List<ThemeRailItem> themeRailItems = new ArrayList<>();
 
+    private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener =
+            new Shizuku.OnRequestPermissionResultListener() {
+                @Override
+                public void onRequestPermissionResult(int requestCode, int grantResult) {
+                    if (requestCode != SHIZUKU_PERMISSION_REQUEST) {
+                        return;
+                    }
+                    shizukuPermissionPending = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing()) {
+                                return;
+                            }
+                            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                                refreshAll();
+                            } else {
+                                loading = false;
+                                rootOk = false;
+                                accessMode = ACCESS_NONE;
+                                updateHero();
+                                updateUserUi();
+                                rebuildApps();
+                            }
+                        }
+                    });
+                }
+            };
+
+    private final Shizuku.OnBinderReceivedListener shizukuBinderReceivedListener =
+            new Shizuku.OnBinderReceivedListener() {
+                @Override
+                public void onBinderReceived() {
+                    shizukuServiceAlive = true;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing()) {
+                                refreshAll();
+                            }
+                        }
+                    });
+                }
+            };
+
+    private final Shizuku.OnBinderDeadListener shizukuBinderDeadListener =
+            new Shizuku.OnBinderDeadListener() {
+                @Override
+                public void onBinderDead() {
+                    shizukuServiceAlive = false;
+                    shizukuPermissionPending = false;
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing()) {
+                                return;
+                            }
+                            rootOk = false;
+                            accessMode = ACCESS_NONE;
+                            loading = false;
+                            updateHero();
+                            updateUserUi();
+                            rebuildApps();
+                            Toast.makeText(MainActivity.this, "Shizuku 服务已断开", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -154,7 +240,26 @@ public class MainActivity extends Activity {
         window.getDecorView().setSystemUiVisibility(uiFlags);
         defaultIcon = getPackageManager().getDefaultActivityIcon();
         buildUi();
+        if (isAdbEdition()) {
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
+            Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener);
+            Shizuku.addBinderDeadListener(shizukuBinderDeadListener);
+        }
         refreshAll();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (isAdbEdition()) {
+            try {
+                Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener);
+                Shizuku.removeBinderReceivedListener(shizukuBinderReceivedListener);
+                Shizuku.removeBinderDeadListener(shizukuBinderDeadListener);
+            } catch (Throwable ignored) {
+            }
+        }
+        loadSeq++;
+        super.onDestroy();
     }
 
     private static class BuildVersionHelper {
@@ -363,7 +468,7 @@ public class MainActivity extends Activity {
         texts.addView(title);
 
         heroSubtitle = new TextView(this);
-        heroSubtitle.setText("正在检测 Root 权限…");
+        heroSubtitle.setText(isAdbEdition() ? "正在检测 Shizuku 授权…" : "正在检测 Root 权限…");
         heroSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         heroSubtitle.setTextColor(COLOR_VARIANT);
         heroSubtitle.setLineSpacing(dp(2), 1f);
@@ -388,6 +493,14 @@ public class MainActivity extends Activity {
         hero.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (isAdbEdition() && !rootOk) {
+                    if (shizukuServiceAlive) {
+                        refreshAll();
+                    } else {
+                        showMessageDialog(accessUnavailableTitle(), accessUnavailableMessage());
+                    }
+                    return;
+                }
                 showInfoDialog();
             }
         });
@@ -687,11 +800,53 @@ public class MainActivity extends Activity {
         rebuildApps();
     }
 
+    private boolean isAdbEdition() {
+        return "com.deiyu.ahri.adb".equals(getPackageName());
+    }
+
+    private String accessName() {
+        return isAdbEdition() || accessMode == ACCESS_SHIZUKU ? "Shizuku" : "Root";
+    }
+
+    private String accessWaitingLabel() {
+        if (!isAdbEdition()) {
+            return "等待 Root 授权";
+        }
+        if (loading) {
+            return "正在检测 Shizuku…";
+        }
+        if (!shizukuServiceAlive) {
+            return "Shizuku 未运行";
+        }
+        return shizukuPermissionPending ? "等待 Shizuku 授权…" : "等待 Shizuku 授权";
+    }
+
+    private String accessRequiredLabel() {
+        return "需要 " + accessName() + " 权限";
+    }
+
+    private String accessUnavailableTitle() {
+        if (!isAdbEdition()) {
+            return "Root 未授权";
+        }
+        return shizukuServiceAlive ? "Shizuku 未授权" : "未检测到 Shizuku";
+    }
+
+    private String accessUnavailableMessage() {
+        if (isAdbEdition()) {
+            if (shizukuServiceAlive) {
+                return "请在 Shizuku 的授权弹窗里允许「大肥鱼卸载 ADB版」，然后刷新重试。";
+            }
+            return "请先安装 Shizuku，并通过无线调试或电脑 ADB 启动它，保持 Shizuku 在后台运行，再回来刷新授权。";
+        }
+        return "请先在 Root 管理器里允许「大肥鱼卸载」使用 su，然后点击应用区域右上角的刷新按钮。";
+    }
+
     private void updateUserUi() {
         if (user0Row == null) {
             return;
         }
-        String sub0 = rootOk ? ("已安装 " + installed0.size() + " 个应用") : "等待 Root 授权";
+        String sub0 = rootOk ? ("已安装 " + installed0.size() + " 个应用") : accessWaitingLabel();
         styleUserRow(user0Row, 0, 24, 4, sub0);
         String sub999;
         if (user999Exists) {
@@ -700,7 +855,7 @@ public class MainActivity extends Activity {
             sub999 = "未检测到用户 999，先到系统的「应用双开」里开启任意应用";
         }
         if (!rootOk) {
-            sub999 = "等待 Root 授权";
+            sub999 = accessWaitingLabel();
         }
         styleUserRow(user999Row, 999, 4, 24, sub999);
     }
@@ -733,17 +888,27 @@ public class MainActivity extends Activity {
             return;
         }
         if (!rootOk) {
-            heroSubtitle.setText("Root 未授权 · 请在 Root 管理器允许后刷新");
+            if (isAdbEdition()) {
+                if (shizukuServiceAlive) {
+                    heroSubtitle.setText(shizukuPermissionPending
+                            ? "等待 Shizuku 授权 · 请在弹窗中点击允许"
+                            : "Shizuku 未授权 · 点击此处或刷新重试授权");
+                } else {
+                    heroSubtitle.setText("未检测到 Shizuku · 请先启动 Shizuku 服务");
+                }
+            } else {
+                heroSubtitle.setText("Root 未授权 · 请在 Root 管理器允许后刷新");
+            }
             return;
         }
         if (loading) {
             return;
         }
         if (currentUser == 999 && !user999Exists) {
-            heroSubtitle.setText("Root 已授权 · 未检测到用户 999（先在系统「应用双开」里开启）");
+            heroSubtitle.setText(accessName() + " 已授权 · 未检测到用户 999（先在系统「应用双开」里开启）");
             return;
         }
-        heroSubtitle.setText("Root 已授权 · 当前操作用户 " + currentUser
+        heroSubtitle.setText(accessName() + " 已授权 · 当前操作用户 " + currentUser
                 + (currentUser == 0 ? "（主空间）" : "（双开空间）"));
     }
 
@@ -753,7 +918,7 @@ public class MainActivity extends Activity {
             if (rootOk) {
                 heroSubtitle.setText("正在读取应用列表…");
             } else {
-                heroSubtitle.setText("正在检测 Root 权限…");
+                heroSubtitle.setText(isAdbEdition() ? "正在检测 Shizuku 授权…" : "正在检测 Root 权限…");
             }
         }
         if (shownApps.isEmpty() && emptyText != null) {
@@ -762,13 +927,69 @@ public class MainActivity extends Activity {
         }
         final int seq = ++loadSeq;
         final Map<String, AppMeta> oldMeta = new HashMap<>(metaMap);
+        if (isAdbEdition()) {
+            refreshWithShizuku(seq, oldMeta);
+            return;
+        }
+        startSnapshotLoad(seq, oldMeta, ACCESS_ROOT);
+    }
+
+    private void refreshWithShizuku(final int seq, final Map<String, AppMeta> oldMeta) {
+        boolean alive = false;
+        try {
+            alive = Shizuku.pingBinder();
+        } catch (Throwable ignored) {
+        }
+        shizukuServiceAlive = alive;
+        if (!alive) {
+            shizukuPermissionPending = false;
+            loading = false;
+            rootOk = false;
+            accessMode = ACCESS_NONE;
+            updateHero();
+            updateUserUi();
+            rebuildApps();
+            return;
+        }
+        boolean granted = false;
+        try {
+            granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+        }
+        if (!granted) {
+            loading = false;
+            rootOk = false;
+            accessMode = ACCESS_NONE;
+            if (!shizukuPermissionPending) {
+                shizukuPermissionPending = true;
+                try {
+                    Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST);
+                } catch (Throwable t) {
+                    shizukuPermissionPending = false;
+                    Toast.makeText(this, "请求 Shizuku 授权失败", Toast.LENGTH_SHORT).show();
+                }
+            }
+            updateHero();
+            updateUserUi();
+            rebuildApps();
+            return;
+        }
+        shizukuPermissionPending = false;
+        startSnapshotLoad(seq, oldMeta, ACCESS_SHIZUKU);
+    }
+
+    private void startSnapshotLoad(final int seq, final Map<String, AppMeta> oldMeta,
+                                   final int mode) {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                ShellResult r = exec("su", "-c", DUMP_CMD);
+                ShellResult r = execWithMode(mode, DUMP_CMD);
                 Map<String, String> sec = splitSections(r.output);
                 String head = sec.get("HEAD") == null ? "" : sec.get("HEAD");
-                boolean ok = head.contains("uid=0");
+                boolean ok = mode == ACCESS_SHIZUKU
+                        ? head.contains("uid=") && r.output.contains("__USERS__")
+                            && r.output.contains("__P0D__")
+                        : head.contains("uid=0");
 
                 Map<Integer, String> users = parseUsers(sec.get("USERS"));
                 Set<String> p0 = parsePackages(sec.get("P0"));
@@ -791,7 +1012,8 @@ public class MainActivity extends Activity {
                 }
 
                 final Snapshot s = new Snapshot(
-                        ok, users, p0, p0u, p0d, p999, p999u, p999d, has999, meta);
+                        ok, ok ? mode : ACCESS_NONE, users, p0, p0u, p0d,
+                        p999, p999u, p999d, has999, meta);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -802,11 +1024,12 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }, "refresh").start();
+        }, "refresh-" + (mode == ACCESS_SHIZUKU ? "adb" : "root")).start();
     }
 
     private void applySnapshot(Snapshot s) {
         rootOk = s.rootOk;
+        accessMode = s.accessMode;
         userNames.clear();
         userNames.putAll(s.users);
         installed0.clear();
@@ -982,7 +1205,7 @@ public class MainActivity extends Activity {
         if (loading) {
             countView.setText("读取中…");
         } else if (!rootOk) {
-            countView.setText("等待 Root 授权");
+            countView.setText(accessWaitingLabel());
         } else if (currentUser == 999 && !user999Exists) {
             countView.setText("用户 999 未启用");
         } else {
@@ -995,7 +1218,17 @@ public class MainActivity extends Activity {
             if (loading) {
                 emptyText.setText("正在读取应用…");
             } else if (!rootOk) {
-                emptyText.setText("Root 未授权\n请允许 su 后点击右侧的刷新按钮");
+                if (isAdbEdition()) {
+                    if (!shizukuServiceAlive) {
+                        emptyText.setText("未检测到 Shizuku\n请先安装并启动 Shizuku 服务，然后点击应用区域右上角的刷新按钮");
+                    } else if (shizukuPermissionPending) {
+                        emptyText.setText("等待 Shizuku 授权\n请在弹窗中点击「允许」");
+                    } else {
+                        emptyText.setText("Shizuku 未授权\n点击刷新按钮重新请求授权");
+                    }
+                } else {
+                    emptyText.setText("Root 未授权\n请允许 su 后点击右侧的刷新按钮");
+                }
             } else if (currentUser == 999 && !user999Exists) {
                 emptyText.setText("未检测到用户 999\n先在系统中的「应用双开」里开启任意应用再刷新");
             } else if (allApps.isEmpty()) {
@@ -1018,8 +1251,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!rootOk) {
-            showMessageDialog("Root 未授权",
-                    "请先在 Root 管理器里允许「大肥鱼卸载」使用 su，然后点击应用区域右上角的刷新按钮。");
+            showMessageDialog(accessUnavailableTitle(), accessUnavailableMessage());
             return;
         }
         showActionSheet(item);
@@ -1068,8 +1300,7 @@ public class MainActivity extends Activity {
 
     private void confirmRestore(final AppItem item) {
         if (!rootOk) {
-            showMessageDialog("Root 未授权",
-                    "请先在 Root 管理器里允许「大肥鱼卸载」使用 su，然后刷新重试。");
+            showMessageDialog(accessUnavailableTitle(), accessUnavailableMessage());
             return;
         }
         final int user = currentUser;
@@ -1090,6 +1321,7 @@ public class MainActivity extends Activity {
     private void doRestore(final AppItem item) {
         final int user = currentUser;
         final String p = item.pkg;
+        final int mode = accessMode;
         if (!p.matches("[A-Za-z0-9._]+")) {
             showMessageDialog("包名异常", p);
             return;
@@ -1106,7 +1338,7 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final ShellResult r = exec("su", "-c", script);
+                final ShellResult r = execWithMode(mode, script);
                 final boolean ok = r.output.contains("__RESULT_OK__");
                 final String output = r.output
                         .replace("__RESULT_OK__", "校验结果：已安装")
@@ -1197,13 +1429,13 @@ public class MainActivity extends Activity {
 
         String keepSub = canUninstall
                 ? "移除 APK，保留用户 " + currentUser + " 的数据"
-                : "需要 Root 权限";
+                : accessRequiredLabel();
         String clearSub = canUninstall
                 ? "移除 APK，并清除用户 " + currentUser + " 的数据"
-                : "需要 Root 权限";
+                : accessRequiredLabel();
         String cloneSub;
         if (!rootOk) {
-            cloneSub = "需要 Root 权限";
+            cloneSub = accessRequiredLabel();
         } else if (!user999Exists) {
             cloneSub = "未检测到用户 999，先在系统「应用双开」里开启任意应用";
         } else if (installed999.contains(item.pkg)) {
@@ -1238,7 +1470,7 @@ public class MainActivity extends Activity {
                 ? (isDisabled
                     ? "重新启用用户 " + currentUser + " 下的应用"
                     : "停用用户 " + currentUser + " 下的应用，数据保留")
-                : "需要 Root 权限";
+                : accessRequiredLabel();
         addActionRow(root, isDisabled ? R.drawable.ic_lock_open : R.drawable.ic_lock,
                 COLOR_PRIMARY, freezeTitle, freezeSub, canUninstall, 4, 4, 2,
                 new Runnable() {
@@ -1412,11 +1644,12 @@ public class MainActivity extends Activity {
 
     private void runRootAction(final String summary, final String shownCmd,
                                final String cmd, final boolean isUninstall) {
+        final int mode = accessMode;
         Toast.makeText(this, "正在执行…", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final ShellResult r = exec("su", "-c", cmd);
+                final ShellResult r = execWithMode(mode, cmd);
                 boolean ok;
                 if (isUninstall) {
                     ok = r.output.contains("Success");
@@ -1440,7 +1673,7 @@ public class MainActivity extends Activity {
                     }
                 });
             }
-        }, "root-action").start();
+        }, "privileged-action").start();
     }
 
     private void showInfoDialog() {
@@ -1454,8 +1687,13 @@ public class MainActivity extends Activity {
                 + "点击应用后可以选择以上操作。切换「用户 0 / 用户 999」后，应用列表与卸载操作都会作用于该用户。\n\n"
                 + "右下角的调色盘按钮可以换主题：莫奈、青玉绿、藕荷紫等 13 套配色。\n\n"
                 + "双开依赖系统已创建用户 999（如 XSpace / Multi-App）。如果没有该用户，先在系统「应用双开」里开启任意应用，再回来刷新。\n\n"
-                + "Root：" + (rootOk ? "已授权" : "未授权")
+                + (isAdbEdition()
+                    ? "Shizuku：" + (rootOk ? "已授权（通过 ADB 权限执行）" : "未授权或未运行")
+                    : "Root：" + (rootOk ? "已授权" : "未授权"))
                 + "\n用户 999：" + (user999Exists ? "已就绪" : "未检测到");
+        if (isAdbEdition()) {
+            msg += "\n\nADB 版通过 Shizuku 执行命令，不需要 Root。请先启动 Shizuku 服务并在授权弹窗里允许本应用。";
+        }
         showMessageDialog("使用说明", msg);
     }
 
@@ -1676,6 +1914,59 @@ public class MainActivity extends Activity {
         } finally {
             if (p != null) {
                 p.destroy();
+            }
+        }
+    }
+
+    private static ShellResult execWithMode(int mode, String cmd) {
+        if (mode == ACCESS_SHIZUKU) {
+            return execShizuku(cmd);
+        }
+        return exec("su", "-c", cmd);
+    }
+
+    /**
+     * 通过 Shizuku 的 ADB shell 身份执行命令，不经过 su。
+     */
+    private static ShellResult execShizuku(String cmd) {
+        IRemoteProcess proc = null;
+        try {
+            if (!Shizuku.pingBinder()) {
+                return new ShellResult(-1, "Shizuku 服务未运行");
+            }
+            if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                return new ShellResult(-1, "Shizuku 未授权");
+            }
+            IShizukuService service = IShizukuService.Stub.asInterface(
+                    new ShizukuBinderWrapper(Shizuku.getBinder()));
+            if (service == null) {
+                return new ShellResult(-1, "Shizuku 服务不可用");
+            }
+            proc = service.newProcess(
+                    new String[]{"/system/bin/sh", "-c", "{ " + cmd + "\n} 2>&1"},
+                    null, null);
+            if (proc == null) {
+                return new ShellResult(-1, "Shizuku 无法创建 shell 进程");
+            }
+            InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(proc.getInputStream());
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            in.close();
+            int code = proc.waitFor();
+            return new ShellResult(code,
+                    new String(out.toByteArray(), StandardCharsets.UTF_8).trim());
+        } catch (Throwable e) {
+            return new ShellResult(-1, e.toString());
+        } finally {
+            if (proc != null) {
+                try {
+                    proc.destroy();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }
@@ -2464,6 +2755,7 @@ public class MainActivity extends Activity {
 
     private static class Snapshot {
         final boolean rootOk;
+        final int accessMode;
         final Map<Integer, String> users;
         final Set<String> p0;
         final Set<String> p0u;
@@ -2474,11 +2766,12 @@ public class MainActivity extends Activity {
         final boolean has999;
         final Map<String, AppMeta> meta;
 
-        Snapshot(boolean rootOk, Map<Integer, String> users,
+        Snapshot(boolean rootOk, int accessMode, Map<Integer, String> users,
                  Set<String> p0, Set<String> p0u, Set<String> p0d,
                  Set<String> p999, Set<String> p999u, Set<String> p999d,
                  boolean has999, Map<String, AppMeta> meta) {
             this.rootOk = rootOk;
+            this.accessMode = accessMode;
             this.users = users;
             this.p0 = p0;
             this.p0u = p0u;
