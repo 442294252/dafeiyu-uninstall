@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
     private int accessMode = ACCESS_NONE;
     private volatile boolean shizukuServiceAlive = false;
     private volatile boolean shizukuPermissionPending = false;
+    private boolean rootCheckAttempted = false;
     private boolean user999Exists = false;
     private boolean loading = true;
     private int currentUser = 0;
@@ -146,6 +147,7 @@ public class MainActivity extends Activity {
     private ListView listView;
     private AppAdapter adapter;
     private Drawable defaultIcon;
+    private TextView rootButton;
     private UserRow user0Row;
     private UserRow user999Row;
     private Dialog themeRailDialog;
@@ -239,13 +241,20 @@ public class MainActivity extends Activity {
         }
         window.getDecorView().setSystemUiVisibility(uiFlags);
         defaultIcon = getPackageManager().getDefaultActivityIcon();
+        if (!isAdbEdition()) {
+            loading = false;
+        }
         buildUi();
         if (isAdbEdition()) {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
             Shizuku.addBinderReceivedListenerSticky(shizukuBinderReceivedListener);
             Shizuku.addBinderDeadListener(shizukuBinderDeadListener);
+            refreshAll();
+        } else {
+            updateHero();
+            updateUserUi();
+            rebuildApps();
         }
-        refreshAll();
     }
 
     @Override
@@ -281,7 +290,8 @@ public class MainActivity extends Activity {
         listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
         listView.setDividerHeight(dp(2));
         listView.setClipToPadding(false);
-        listView.setPadding(dp(16), dp(8), dp(16), dp(92));
+        // 顶部为常驻悬浮搜索框留出位置；滚动时内容会从它后面经过。
+        listView.setPadding(dp(16), dp(66), dp(16), dp(92));
         listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
         listView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         listView.setItemsCanFocus(true);
@@ -305,6 +315,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         container.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View floatingSearch = buildSearchBox();
+        FrameLayout.LayoutParams searchLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP);
+        searchLp.setMargins(dp(16), dp(8), dp(16), 0);
+        container.addView(floatingSearch, searchLp);
 
         ImageView themeButton = new ImageView(this);
         themeButton.setImageResource(R.drawable.ic_palette);
@@ -396,7 +413,6 @@ public class MainActivity extends Activity {
         countView.setPadding(dp(4), dp(4), dp(4), dp(8));
         header.addView(countView);
 
-        header.addView(buildSearchBox());
         header.addView(buildChips());
 
         View spacer = new View(this);
@@ -465,10 +481,40 @@ public class MainActivity extends Activity {
         title.setTypeface(medium());
         title.setTextColor(COLOR_ON_SURFACE);
         title.setIncludeFontPadding(false);
-        texts.addView(title);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (!isAdbEdition()) {
+            rootButton = new TextView(this);
+            rootButton.setText("ROOT");
+            rootButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            rootButton.setTypeface(medium());
+            rootButton.setTextColor(COLOR_PRIMARY);
+            rootButton.setIncludeFontPadding(false);
+            rootButton.setPadding(dp(10), dp(5), dp(10), dp(5));
+            rootButton.setBackground(pillRipple(COLOR_SEL));
+            rootButton.setClickable(true);
+            rootButton.setFocusable(true);
+            rootButton.setContentDescription("检测 Root 权限");
+            rootButton.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    detectRootManually();
+                }
+            });
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMarginStart(dp(10));
+            titleRow.addView(rootButton, rlp);
+        }
+        texts.addView(titleRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         heroSubtitle = new TextView(this);
-        heroSubtitle.setText(isAdbEdition() ? "正在检测 Shizuku 授权…" : "正在检测 Root 权限…");
+        heroSubtitle.setText(isAdbEdition() ? "正在检测 Shizuku 授权…" : "点击 ROOT 按钮检测权限");
         heroSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         heroSubtitle.setTextColor(COLOR_VARIANT);
         heroSubtitle.setLineSpacing(dp(2), 1f);
@@ -687,7 +733,9 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackground(shape(COLOR_CARD, 26));
+        // 悬浮在列表上方：背景 85% 不透明，下方内容滚动时会从后面经过。
+        box.setBackground(shape(withAlpha(COLOR_CARD, 0xD9), 26));
+        box.setElevation(dp(6));
         box.setPadding(dp(14), 0, dp(12), 0);
         box.setMinimumHeight(dp(50));
 
@@ -725,10 +773,6 @@ public class MainActivity extends Activity {
         box.addView(searchBox, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        box.setLayoutParams(lp);
         return box;
     }
 
@@ -810,7 +854,7 @@ public class MainActivity extends Activity {
 
     private String accessWaitingLabel() {
         if (!isAdbEdition()) {
-            return "等待 Root 授权";
+            return rootCheckAttempted ? "Root 未授权" : "点击 ROOT 检测";
         }
         if (loading) {
             return "正在检测 Shizuku…";
@@ -827,7 +871,7 @@ public class MainActivity extends Activity {
 
     private String accessUnavailableTitle() {
         if (!isAdbEdition()) {
-            return "Root 未授权";
+            return rootCheckAttempted ? "Root 未授权" : "未检测 Root";
         }
         return shizukuServiceAlive ? "Shizuku 未授权" : "未检测到 Shizuku";
     }
@@ -835,11 +879,59 @@ public class MainActivity extends Activity {
     private String accessUnavailableMessage() {
         if (isAdbEdition()) {
             if (shizukuServiceAlive) {
-                return "请在 Shizuku 的授权弹窗里允许「大肥鱼卸载 ADB版」，然后刷新重试。";
+                return "请在 Shizuku 的授权弹窗里允许「大肥鱼卸载」，然后刷新重试。";
             }
             return "请先安装 Shizuku，并通过无线调试或电脑 ADB 启动它，保持 Shizuku 在后台运行，再回来刷新授权。";
         }
-        return "请先在 Root 管理器里允许「大肥鱼卸载」使用 su，然后点击应用区域右上角的刷新按钮。";
+        return "请点击标题旁的 ROOT 按钮检测 Root 权限，并在 Root 管理器里允许「大肥鱼卸载」使用 su。";
+    }
+
+    private void detectRootManually() {
+        if (isAdbEdition() || loading) {
+            return;
+        }
+        loading = true;
+        if (heroSubtitle != null) {
+            heroSubtitle.setText("正在检测 Root 权限…");
+        }
+        if (rootButton != null) {
+            rootButton.setEnabled(false);
+        }
+        final int seq = ++loadSeq;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final ShellResult r = exec("su", "-c", "id");
+                final boolean ok = r.code == 0 && r.output.contains("uid=0");
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (seq != loadSeq || isFinishing()) {
+                            return;
+                        }
+                        rootCheckAttempted = true;
+                        if (rootButton != null) {
+                            rootButton.setEnabled(true);
+                        }
+                        if (ok) {
+                            rootOk = true;
+                            accessMode = ACCESS_ROOT;
+                            Toast.makeText(MainActivity.this, "Root 已授权", Toast.LENGTH_SHORT).show();
+                            refreshAll();
+                        } else {
+                            rootOk = false;
+                            accessMode = ACCESS_NONE;
+                            loading = false;
+                            updateHero();
+                            updateUserUi();
+                            rebuildApps();
+                            showMessageDialog("Root 未授权",
+                                    "没能取得 Root 权限。请在 Root 管理器中允许「大肥鱼卸载」使用 su，然后再点一次标题旁的 ROOT 按钮。");
+                        }
+                    }
+                });
+            }
+        }, "root-detect").start();
     }
 
     private void updateUserUi() {
@@ -897,7 +989,9 @@ public class MainActivity extends Activity {
                     heroSubtitle.setText("未检测到 Shizuku · 请先启动 Shizuku 服务");
                 }
             } else {
-                heroSubtitle.setText("Root 未授权 · 请在 Root 管理器允许后刷新");
+                heroSubtitle.setText(rootCheckAttempted
+                        ? "Root 未授权 · 点击 ROOT 按钮重新检测"
+                        : "点击标题旁的 ROOT 按钮检测权限");
             }
             return;
         }
@@ -913,6 +1007,13 @@ public class MainActivity extends Activity {
     }
 
     private void refreshAll() {
+        if (!isAdbEdition() && !rootOk) {
+            loading = false;
+            updateHero();
+            updateUserUi();
+            rebuildApps();
+            return;
+        }
         loading = true;
         if (heroSubtitle != null) {
             if (rootOk) {
@@ -1227,7 +1328,9 @@ public class MainActivity extends Activity {
                         emptyText.setText("Shizuku 未授权\n点击刷新按钮重新请求授权");
                     }
                 } else {
-                    emptyText.setText("Root 未授权\n请允许 su 后点击右侧的刷新按钮");
+                    emptyText.setText(rootCheckAttempted
+                            ? "Root 未授权\n请允许 su 后点击标题旁的 ROOT 按钮重新检测"
+                            : "尚未检测 Root\n点击标题旁的 ROOT 按钮检测权限");
                 }
             } else if (currentUser == 999 && !user999Exists) {
                 emptyText.setText("未检测到用户 999\n先在系统中的「应用双开」里开启任意应用再刷新");

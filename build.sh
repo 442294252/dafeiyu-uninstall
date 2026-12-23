@@ -6,7 +6,7 @@ JAVAC="${JAVAC:-/usr/lib/jvm/java-21-openjdk-arm64/bin/javac}"
 KEYTOOL="${KEYTOOL:-/usr/lib/jvm/java-21-openjdk-arm64/bin/keytool}"
 KEYSTORE="${KEYSTORE:-keepuninstall.keystore}"
 KEY_ALIAS="${KEY_ALIAS:-deiyu}"
-OUT="大肥鱼卸载-1.5.apk"
+OUT="dafeiyu-1.6.apk"
 SHIZUKU_CP="tools/shizuku/api/classes.jar:tools/shizuku/provider/classes.jar:tools/shizuku/aidl/classes.jar:tools/shizuku/shared/classes.jar:tools/shizuku/annotation-1.3.0.jar"
 
 rm -rf build

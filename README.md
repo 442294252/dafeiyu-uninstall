@@ -23,13 +23,18 @@
 
 ## ADB 版（Shizuku）
 
-ADB 版是单独的安装包（`com.deiyu.ahri.adb`），可以和 Root 版同时安装。它不需要 Root，列表读取和所有管理操作都通过 **Shizuku** 的 ADB shell 权限执行。
+两个版本的软件名都叫「大肥鱼卸载」，靠包名区分：Root 版是 `com.deiyu.ahri`，ADB 版是 `com.deiyu.ahri.adb`，可以同时安装。ADB 版不需要 Root，列表读取和所有管理操作都通过 **Shizuku** 的 ADB shell 权限执行。
 
 先在手机上安装并启动 Shizuku（用无线调试或电脑 ADB 启动），保持 Shizuku 在后台运行，再打开本应用。应用会请求 Shizuku 授权，在弹窗里点「允许」即可使用。未安装 Shizuku 或未授权时，管理功能不可用。
 
+## 使用变化
+
+- Root 版打开时不再自动检测 Root，点击标题「大肥鱼卸载」旁的 **ROOT** 按钮才会检测；检测通过后才会读取应用列表和执行操作。
+- 两个版本的搜索框都固定在顶部悬浮，背景 85% 不透明，往下滑动应用列表时也一直可见。
+
 ## 兼容性
 
-**1.5 Root 版只在 HyperOS 上测试通过，其他品牌暂未测试。** 新增的 **1.6 ADB 版**已经编译完成，但还没在真机上实测，其他品牌也未测试，不保证可以正常使用。
+此前只在 HyperOS 上测试通过的是 Root 版 1.5，其他品牌暂未测试。**1.6 的改动（手动 ROOT 检测、悬浮搜索框）和 ADB 版还没在真机上实测**，其他品牌也未测试，不保证可以正常使用。
 
 支持 Android 7.0+（minSdk 24）。Root 版需要 Root 权限（Magisk、KernelSU、APatch 等）；ADB 版需要 Shizuku。即使有 Root 或 Shizuku，个别受保护的系统应用仍可能被系统拒绝卸载或冻结。
 
@@ -50,7 +55,7 @@ ADB 版是单独的安装包（`com.deiyu.ahri.adb`），可以和 Root 版同�
 
 ## 下载与安装
 
-安装包放在 [Releases](https://github.com/442294252/dafeiyu-uninstall/releases) 里：Root 版是 **1.5**（versionCode 17），ADB 版是 **1.6-adb**（versionCode 18）。两个版本签名不同，是各自独立的安装包；后续升级需要沿用各自的签名私钥，否则无法覆盖安装旧版本。
+安装包放在 [Releases](https://github.com/442294252/dafeiyu-uninstall/releases) 里，当前都是 **1.6**（versionCode 18）：Root 版文件是 `dafeiyu-1.6.apk`，ADB 版文件是 `dafeiyu-adb-1.6.apk`。两个版本是独立的安装包；后续升级需要沿用各自的签名私钥，否则无法覆盖安装旧版本。Root 版 1.6 用了新的签名私钥，升级前需要先卸载旧版 Root 1.5。
 
 ## 从源码构建
 
@@ -60,11 +65,12 @@ ADB 版是单独的安装包（`com.deiyu.ahri.adb`），可以和 Root 版同�
 KEYSTORE_PASS='你的库口令' bash build.sh
 ```
 
-可选变量：`KEYSTORE`（默认 `keepuninstall.keystore`）、`KEY_ALIAS`（默认 `deiyu`）、`KEY_PASS`（默认与库口令相同）。ADB 版在 Windows 上可以用 PowerShell 构建：
+可选变量：`KEYSTORE`（默认 `keepuninstall.keystore`）、`KEY_ALIAS`（默认 `deiyu`）、`KEY_PASS`（默认与库口令相同）。Windows 上也可以用 PowerShell 构建两个版本：
 
 ```powershell
 $env:KEYSTORE_PASS = '你的库口令'
 $env:KEY_PASS = $env:KEYSTORE_PASS
+powershell -ExecutionPolicy Bypass -File .\build-root.ps1 -Keystore .\tools\keepuninstall-root.keystore -OutDir .\dist
 powershell -ExecutionPolicy Bypass -File .\build-adb.ps1 -Keystore .\tools\keepuninstall-adb.keystore -OutDir .\dist
 ```
 

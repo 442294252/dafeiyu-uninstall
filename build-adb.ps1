@@ -90,7 +90,7 @@ if (-not (Test-Path $Keystore)) { throw "Keystore not found: $Keystore" }
 if (-not $env:KEYSTORE_PASS) { throw 'Set KEYSTORE_PASS before building' }
 if (-not $env:KEY_PASS) { $env:KEY_PASS = $env:KEYSTORE_PASS }
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Force -Path $OutDir | Out-Null }
-$out = Join-Path $OutDir 'dafeiyu-uninstall-adb-1.6.apk'
+$out = Join-Path $OutDir 'dafeiyu-adb-1.6.apk'
 
 & $apksigner sign --ks $Keystore --ks-key-alias $KeyAlias `
     --ks-pass 'env:KEYSTORE_PASS' --key-pass 'env:KEY_PASS' `
